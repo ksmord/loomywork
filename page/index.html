@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Loomy 任务</title>
+  <link rel="stylesheet" href="assets/style.css">
+  <!-- ⚠ 握手脚本必须最先加载，且不能 defer。
+       magpie 的沙箱页是 iframe sandbox="allow-scripts" + CSP connect-src 'none'：
+       · 禁内联脚本 → 只能外链
+       · 禁网络 → app.js 里不许 fetch 绝对地址
+       bridge.js 由宿主在 /_magpie/bridge.js 现挂，用相对路径取同级；
+       不加载它、或不 await magpie.ready，宿主 10 秒内收不到页面消息，
+       就会把这张卡标成「此页面已停止工作」（已实测复现）。
+       依据：magpie-workbuddy-tasks/page/index.html 的原生写法。 -->
+  <script src="_magpie/bridge.js"></script>
+  <script src="assets/app.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+
+    <header class="topbar">
+      <div class="brand">
+        <span class="mark" aria-hidden="true"></span>
+        <div class="brand-text">
+          <h1>Loomy 任务</h1>
+          <p id="subtitle">每日赠送积分 · 8 项新手任务</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span id="conn" class="pill pill-idle" title="本机服务连接状态">连接中</span>
+        <button id="refresh-all" class="btn btn-ghost" type="button">全部刷新</button>
+      </div>
+    </header>
+
+    <!-- 账号切换：两个账号并排，点谁就切到谁 -->
+    <nav id="account-tabs" class="tabs" aria-label="账号"></nav>
+
+    <main id="main" class="main">
+      <section id="empty" class="empty" hidden>
+        <div class="empty-mark" aria-hidden="true"></div>
+        <h2 id="empty-title">还没有读到账号</h2>
+        <p id="empty-body">
+          先在 magpie 的「讯飞 Loomy」插件里登录，侧边页会直接读那份登录态。
+        </p>
+      </section>
+
+      <div id="content" hidden>
+        <!-- 概览 -->
+        <section class="overview">
+          <article class="stat">
+            <span class="stat-label">已领取</span>
+            <strong id="stat-earned" class="stat-value">–</strong>
+            <span id="stat-total" class="stat-hint">共 10000 分</span>
+          </article>
+          <article class="stat">
+            <span class="stat-label">未完成</span>
+            <strong id="stat-unclaimed" class="stat-value">–</strong>
+            <span class="stat-hint">项任务</span>
+          </article>
+          <article class="stat">
+            <span class="stat-label">每日赠送</span>
+            <strong id="stat-daily" class="stat-value">–</strong>
+            <span class="stat-hint">今日剩余</span>
+          </article>
+          <article class="stat">
+            <span class="stat-label">快照时间</span>
+            <strong id="stat-cached" class="stat-value stat-value-sm">–</strong>
+            <span id="stat-source" class="stat-hint">本机缓存</span>
+          </article>
+        </section>
+
+        <div id="auth-banner" class="banner banner-error" hidden>
+          <strong>登录已失效</strong>
+          <span id="auth-banner-text"></span>
+        </div>
+
+        <!-- 批量动作 -->
+        <section class="actions">
+          <button id="claim-all" class="btn btn-primary" type="button">
+            <span class="btn-text">一键领取全部未完成</span>
+            <span class="spinner" aria-hidden="true"></span>
+          </button>
+          <button id="refresh-one" class="btn btn-ghost" type="button">
+            <span class="btn-text">读上游进度</span>
+            <span class="spinner" aria-hidden="true"></span>
+          </button>
+          <button id="first-login" class="btn btn-ghost" type="button">
+            <span class="btn-text">刷新每日积分</span>
+            <span class="spinner" aria-hidden="true"></span>
+          </button>
+        </section>
+
+        <p id="claim-summary" class="summary" hidden></p>
+
+        <!-- 任务清单，按板块分组由 JS 插入 -->
+        <section id="groups" class="groups"></section>
+
+        <!-- 领取结论明细 -->
+        <section id="last-claim" class="last-claim" hidden>
+          <h2>上次领取结论</h2>
+          <p id="last-claim-head" class="last-claim-head"></p>
+          <ul id="last-claim-list" class="last-claim-list"></ul>
+        </section>
+      </div>
+    </main>
+
+    <footer class="foot">
+      <span>数据来自本机缓存，打开页面不发上游请求</span>
+      <span id="foot-uptime"></span>
+    </footer>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <!-- app.js 只在 <head> 里以 defer 加载一次。
+       底部再挂一个会执行两遍：事件监听绑两遍、首屏请求发两遍，
+       表现为按钮点一次跑两次、以及宿主那边收到重复的 hello。 -->
+</body>
+</html>

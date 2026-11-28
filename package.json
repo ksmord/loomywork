@@ -1,0 +1,75 @@
+{
+  "name": "loomywork",
+  "version": "0.0.1",
+  "description": "magpie 侧边页插件：Loomy 每日首登积分 + 8 项新手任务一键领取。上游来自 github.com/L0NE-6/Loomy-Daily，协议常量由脚本自动解析同步，不手抄。",
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": "./index.mjs",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ksmord/loomywork.git"
+  },
+  "homepage": "https://github.com/ksmord/loomywork#readme",
+  "bugs": {
+    "url": "https://github.com/ksmord/loomywork/issues"
+  },
+  "files": [
+    "index.mjs",
+    "server.mjs",
+    "src",
+    "page",
+    "scripts",
+    "README.md"
+  ],
+  "keywords": [
+    "magpie",
+    "magpie-plugin",
+    "magpie-page",
+    "loomy",
+    "loomy-daily",
+    "xunfei",
+    "iflytek",
+    "onboarding",
+    "daily",
+    "checkin"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/",
+    "panel": "node server.mjs",
+    "sync": "node scripts/sync-upstream.mjs",
+    "sync:check": "node scripts/sync-upstream.mjs --check",
+    "sync:local": "node scripts/sync-upstream.mjs --file _ref/Loomy-Daily/loomy_daily.py",
+    "summary": "node scripts/summary.mjs",
+    "publish": "node scripts/publish-github.mjs --tag v0.0.1"
+  },
+  "magpie": {
+    "name": "Loomy 任务",
+    "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHBhdGggZD0iTTEyIDJhMTAgMTAgMCAxIDAgOC43IDQuOWwtMS44IDEuMWExMCAxMCAwIDAgMS0uOS0xLjJMMTIgMm0wIDNhNyA3IDAgMCAxIDYuMiAzLjdsLTEuOSAxLjFBNDUuNSA0NS41IDAgMCAwIDEyIDVsMCAweiIgZmlsbD0iIzdjNWNmZiIvPjxjaXJjbGUgY3g9IjEyIiBjeT0iMTIiIHI9IjMiIGZpbGw9IiM3YzVjZmYiLz48L3N2Zz4=",
+    "maxConcurrency": 2,
+    "summary": {
+      "zh": "Loomy-Daily 的精简版：每日首登积分 + 8 项新手任务一键领取，用任务清单与积分增量双回读确认。无登录、无推送、无邀请码。",
+      "en": "A trimmed Loomy-Daily: daily first-login credits plus the eight onboarding tasks, confirmed by task-list and credit-delta double read-back."
+    },
+    "page": {
+      "title": "Loomy 任务",
+      "titles": {
+        "zh": "Loomy 任务",
+        "zh-TW": "Loomy 任務",
+        "en": "Loomy Tasks"
+      },
+      "file": "page/index.html",
+      "service": {
+        "port": 4392,
+        "option": "port"
+      }
+    },
+    "options": {
+      "port": 4392,
+      "baseUrl": ""
+    }
+  }
+}

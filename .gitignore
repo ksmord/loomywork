@@ -1,0 +1,23 @@
+# 上游参考副本：只在本地核对协议用，不该进仓库。
+# CI 缺这个目录时会自动走网络取上游（见 scripts/sync-upstream.mjs）。
+_ref/
+
+# 运行期状态：缓存、面板日志
+data/
+*.log
+
+# 本地备份
+.backup/
+*.bak
+*.bak.*
+plugins.json*
+
+# 编辑器
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# 依赖（本插件不依赖任何运行时包，出现即异常）
+node_modules/
+package-lock.json

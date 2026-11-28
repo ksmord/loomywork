@@ -1,0 +1,146 @@
+name: sync-upstream
+
+# 上游 Loomy-Daily 一改协议，这里就自动重解析、重生成、跑测试、提 PR。
+#
+# # 为什么不是「定时重新部署」
+#
+# 上游改的可能是端点、成功码、任务分值。这些值错了，页面照样渲染，
+# 只是**结论全错**（把业务失败当成功、把 pending 当 confirmed）。
+# 自动化的重点不是「部署」，是「生成 + 断言 + 让人看一眼 diff」。
+
+on:
+  schedule:
+    # 每 6 小时一次。上游是日更型脚本，这个频率足够，也不至于刷爆 API 限额。
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths:
+      - "scripts/**"
+      - "test/**"
+      - "src/upstream.generated.mjs"
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # --check 退出码：
+      #   0 已最新   3 上游变了   2 上游形状不符（解析器要跟着改）   1 其它
+      - name: 探测上游是否有变化
+        id: probe
+        run: |
+          set +e
+          node scripts/sync-upstream.mjs --check
+          code=$?
+          set -e
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
+          case "$code" in
+            0|3)
+              # 0=已最新，3=上游变了（后面会重生成+提 PR）
+              ;;
+            2)
+              echo "::error::上游重构了，解析器认不出新形状。看脚本报错里点名的缺失项。"
+              ;;
+            *)
+              # ⚠ 绝不能在这里 exit 0。
+              #
+              # 退出码 1 = 取不到上游 / 写盘失败。如果也当成功放过去，
+              # 上游改了而我们连不上，就会**每 6 小时静默失败一次**，
+              # 看上去一切正常，实际协议早就旧了 —— 这是最难发现的一种坏。
+              echo "::error::同步探测失败（退出码 $code）：取不到上游或写盘出错。"
+              exit 1
+              ;;
+          esac
+          exit 0
+
+      - name: 重生成常量
+        if: steps.probe.outputs.code == '3'
+        run: node scripts/sync-upstream.mjs
+
+      # 必须在提 PR 之前。create-pull-request 只负责提交，
+      # 不会因为测试失败而停手，所以用这个步骤把闸门放在前面。
+      - name: 跑全部测试（不过就不提 PR）
+        if: steps.probe.outputs.code == '3'
+        run: node --test test/
+
+      - name: 生成变更摘要
+        if: steps.probe.outputs.code == '3'
+        id: summary
+        run: |
+          {
+            echo "body<<__BODY_EOF__"
+            echo '上游 `L0NE-6/Loomy-Daily` 更新了，已自动重生成 `src/upstream.generated.mjs`。'
+            echo
+            echo '**当前解析结果**'
+            echo '```'
+            node scripts/summary.mjs
+            echo '```'
+            echo
+            echo '**要看的就这几项**：端点路径、成功码、任务增减、单项分值、合计。'
+            echo '自动测试已通过（`node --test test/`）。'
+            echo
+            echo '合并前建议实跑一次面板，确认两个账号的回读结论仍是 `confirmed`。'
+            echo "__BODY_EOF__"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: 提 PR
+        if: steps.probe.outputs.code == '3'
+        uses: peter-evans/create-pull-request@v6
+        with:
+          add-paths: |
+            src/upstream.generated.mjs
+            upstream.lock.json
+          branch: chore/sync-upstream
+          delete-branch: true
+          title: "chore: 同步上游 Loomy-Daily 协议常量"
+          body: ${{ steps.summary.outputs.body }}
+          commit-message: "chore: 同步上游 Loomy-Daily 协议常量"
+          labels: upstream-sync
+
+      - name: 上游形状不符时开 issue
+        if: steps.probe.outputs.code == '2'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const title = "上游重构：解析器认不出 Loomy-Daily 的新形状";
+            const { data: issues } = await github.rest.issues.listForRepo({
+              ...context.repo, state: "open", labels: "upstream-broken",
+            });
+            if (issues.length) {
+              core.info("已有未关闭的同类 issue，跳过");
+              return;
+            }
+            await github.rest.issues.create({
+              ...context.repo,
+              title,
+              labels: ["upstream-broken"],
+              body: [
+                "`node scripts/sync-upstream.mjs --check` 退出码 2。",
+                "",
+                "说明上游把常量区改了（改名、换形态、挪文件）。",
+                "",
+                "处理方式：",
+                "1. 看这次 Actions 日志里 `上游形状不符：…` 以及 `缺失项：…` 那一行",
+                "2. 对照新的 `loomy_daily.py` 顶部常量区",
+                "3. 改 `src/upstream.mjs` 里对应的解析函数（pyString / pyInt / pyStrTuple / pyTasks）",
+                "4. 本地 `npm run sync:local` 确认能生成，`npm test` 确认判据还绿",
+                "",
+                "**在这之前不要手改 `src/upstream.generated.mjs`。**",
+              ].join("\n"),
+            });
