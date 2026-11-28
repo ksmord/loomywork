@@ -36,6 +36,7 @@ import { createStateStore } from "./src/state.mjs"
 import { fetchTasks, firstLogin, PointsError } from "./src/points.mjs"
 import { claimTasks } from "./src/claim.mjs"
 import { claimAllAccounts } from "./src/batch.mjs"
+import { refreshAllAccounts } from "./src/batch-refresh.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const PAGE_DIR = join(HERE, "page")
@@ -528,16 +529,7 @@ export async function startServer(opts = {}) {
               session: account.session,
               fetchImpl: doFetch,
             })
-            store.set(account.uid, {
-              at: Date.now(),
-              dailyBalance: read.dailyBalance ?? null,
-              earned: read.earned ?? 0,
-              total: read.total ?? TOTAL_POINTS,
-              unclaimed: read.unclaimed ?? null,
-              settled: read.settled ?? null,
-              upstreamEarned: read.upstreamEarned ?? null,
-              tasks: read.tasks ?? null,
-            })
+            store.write(account.uid, { at: Date.now(), tasks: read })
             return { ok: true }
           },
           claim: async ({ account }) =>
@@ -547,6 +539,82 @@ export async function startServer(opts = {}) {
               fetchImpl: doFetch,
               log: (m) => log.info?.(`[loomywork] ${account.uid} ${m}`),
             }),
+          log: (m) => log.info?.(`[loomywork] ${m}`),
+        })
+
+        return {
+          ok: true,
+          batch: outcome.items,
+          summary: outcome.summary,
+          totals: outcome.totals,
+          accounts: readAccounts(configDir).map(accountView),
+        }
+      })()
+
+      inflight.set(batchKey, task)
+      try {
+        const result = await task
+        return sendJson(res, 200, result)
+      } finally {
+        inflight.delete(batchKey)
+      }
+    }
+
+    // ── 全部账号读取上游进度 ──────────────────────────────
+    //
+    // 每个账号都读一次，不管 unclaimed 是不是 0 —— 用户点这个按钮
+    // 就是要「确认今天到底领完没有」，跳过已领完的号反而违背意图。
+    if (path === "/api/refresh-all" && (req.method === "POST" || req.method === "GET")) {
+      if (inflight.size > 0) {
+        return sendJson(res, 200, {
+          ok: false,
+          error: "有账号正在处理，等它跑完再点",
+        })
+      }
+
+      const list = readAccounts(configDir)
+      if (!Array.isArray(list) || !list.length) {
+        return sendJson(res, 200, { ok: false, error: "没读到账号" })
+      }
+
+      const batchKey = "__refresh-all__"
+      const task = (async () => {
+        const outcome = await refreshAllAccounts({
+          accounts: list,
+          labelOf: (a) => String(publicAccount(a).accountId ?? a.uid),
+          view: (uid) => {
+            const cached = store.get(uid)
+            const snapshot = cached?.tasks ?? null
+            return snapshot
+              ? {
+                  unclaimed: snapshot.unclaimed ?? null,
+                  earned: snapshot.earned ?? 0,
+                  total: snapshot.total ?? null,
+                  tasks: snapshot.tasks ?? null,
+                }
+              : null
+          },
+          withAccount: async (uid, fn) => {
+            try {
+              const r = await withAccount(uid, fn)
+              return { ok: true, result: r }
+            } catch (error) {
+              return {
+                ok: false,
+                status: error?.status ?? 0,
+                error: String(error?.message ?? error),
+              }
+            }
+          },
+          read: async ({ account }) => {
+            const snapshot = await fetchTasks({
+              baseUrl,
+              session: account.session,
+              fetchImpl: doFetch,
+            })
+            store.write(account.uid, { at: Date.now(), tasks: snapshot })
+            return { ok: true }
+          },
           log: (m) => log.info?.(`[loomywork] ${m}`),
         })
 

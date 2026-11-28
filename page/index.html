@@ -29,7 +29,6 @@
       </div>
       <div class="topbar-actions">
         <span id="conn" class="pill pill-idle" title="本机服务连接状态">连接中</span>
-        <button id="refresh-all" class="btn btn-ghost" type="button">全部刷新</button>
       </div>
     </header>
 
@@ -39,15 +38,24 @@
     <!-- 全部账号批量领取。
          语义：已领完的账号跳过、没缓存的先读上游，逐个串行跑。
          判据与实现在 src/batch.mjs；这里只负责呈现。 -->
+    <!-- 两个全局动作，并排等宽。
+         「全部刷新」= 逐个账号读上游进度（含已领完的号，用来对账）
+         「全部领取」= 逐个账号领未完成的项（已领完的号跳过） -->
     <section id="batch-bar" class="batch-bar">
       <div class="batch-info">
         <span id="batch-sum" class="batch-sum">统计中…</span>
         <span id="batch-hint" class="batch-hint">已领完的账号会自动跳过</span>
       </div>
-      <button id="claim-all-accounts" class="btn btn-primary btn-batch" type="button">
-        <span class="btn-text">全部账号一键领取</span>
-        <span class="spinner" aria-hidden="true"></span>
-      </button>
+      <div class="batch-actions">
+        <button id="refresh-all" class="btn btn-ghost btn-half" type="button">
+          <span class="btn-text">全部刷新</span>
+          <span class="spinner" aria-hidden="true"></span>
+        </button>
+        <button id="claim-all-accounts" class="btn btn-primary btn-half" type="button">
+          <span class="btn-text">全部领取</span>
+          <span class="spinner" aria-hidden="true"></span>
+        </button>
+      </div>
     </section>
 
     <!-- 批量结果：每个账号一行 -->
@@ -99,14 +107,6 @@
         <section class="actions">
           <button id="claim-all" class="btn btn-primary" type="button">
             <span class="btn-text">一键领取全部未完成</span>
-            <span class="spinner" aria-hidden="true"></span>
-          </button>
-          <button id="refresh-one" class="btn btn-ghost" type="button">
-            <span class="btn-text">读上游进度</span>
-            <span class="spinner" aria-hidden="true"></span>
-          </button>
-          <button id="first-login" class="btn btn-ghost" type="button">
-            <span class="btn-text">刷新每日积分</span>
             <span class="spinner" aria-hidden="true"></span>
           </button>
         </section>

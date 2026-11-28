@@ -564,21 +564,41 @@ body { min-height: 100vh; }
 
 .batch-bar {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: 10px;
   margin: 0 0 var(--gap);
-  padding: 10px 12px;
+  padding: 10px 12px 12px;
   background: linear-gradient(180deg, var(--bg-raised), var(--bg));
   border: 1px solid var(--line);
   border-radius: var(--radius);
 }
 
+/* 两个全局按钮：grid 两列 1fr，永远等宽等高，与文字长短无关 */
+.batch-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.btn-half {
+  width: 100%;
+  min-height: 34px;
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
 .batch-info {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
   min-width: 0;
-  flex: 1;
 }
 
 .batch-sum {
@@ -607,16 +627,7 @@ body { min-height: 100vh; }
 }
 
 /* 窄屏：按钮独占一行，撑满宽度 */
-@media (max-width: 360px) {
-  .batch-bar {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .btn-batch {
-    width: 100%;
-    text-align: center;
-  }
-}
+/* 窄屏也保持两列等宽 —— 两个按钮各占一半，不堆叠 */
 
 /* ── 批量结果 ───────────────────────────────────────────────────────── */
 

@@ -643,12 +643,13 @@ function renderButtons() {
   el.claimAll.disabled = !acc || busyClaim || authBroken;
   el.refreshOne.disabled = !acc || busyRefresh || busyClaim;
   el.firstLoginBtn.disabled = !acc || busyLogin || authBroken;
-  el.refreshAll.disabled = !acc || busyRefresh || busyClaim;
+  el.refreshAll.disabled =
+    state.busy.has("refreshAll") || state.busy.has("batch") || busyClaim;
 
   el.claimAll.classList.toggle("is-busy", busyClaim);
   el.refreshOne.classList.toggle("is-busy", busyRefresh);
   el.firstLoginBtn.classList.toggle("is-busy", busyLogin);
-  el.refreshAll.classList.toggle("is-busy", busyRefresh);
+  el.refreshAll.classList.toggle("is-busy", state.busy.has("refreshAll"));
 
   if (acc && acc.cachedAt && typeof acc.unclaimed === "number" && acc.unclaimed === 0) {
     el.claimAll.querySelector(".btn-text").textContent = "已全部完成";
@@ -922,11 +923,56 @@ async function doClaimAllAccounts() {
   }
 }
 
+/**
+ * 全部账号读取上游进度。
+ *
+ * 与 doClaimAllAccounts 的区别：这个**每个号都读**，包括已领完的号 ——
+ * 用户点它就是要确认「今天到底领完没有」，跳过反而违背意图。
+ * 判据与串行逻辑在 src/batch-refresh.mjs。
+ */
+async function doRefreshAllAccounts() {
+  if (state.busy.has("refreshAll")) return;
+  setBusy("refreshAll", true);
+  state.summary = { text: "正在逐个账号读取上游…", kind: "info" };
+  renderBody();
+  renderBatchBar();
+
+  try {
+    const data = await apiPost("refresh-all", {});
+    if (!data.ok) throw new Error(data.error || "读取失败");
+
+    const items = (data.batch || []).map((it) => ({
+      uid: it.uid,
+      label: it.label,
+      outcome: it.outcome === "failed" ? "failed" : it.unclaimed > 0 ? "claimed" : "already",
+      claimedCount: 0,
+      earnedDelta: 0,
+      detail: it.detail || "",
+    }));
+    renderBatchResult(items);
+
+    const totals = data.totals ?? {};
+    const kind = totals.failed > 0 ? "err" : "ok";
+    state.summary = { text: data.summary || "完成", kind };
+
+    if (Array.isArray(data.accounts)) state.accounts = data.accounts;
+
+    toast(data.summary || "完成", kind);
+  } catch (error) {
+    const message = String(error?.message ?? error);
+    state.summary = { text: message, kind: "err" };
+    toast(message, "err");
+  } finally {
+    setBusy("refreshAll", false);
+    render();
+  }
+}
+
 el.claimAll.addEventListener("click", () => doClaimAll());
-el.refreshOne.addEventListener("click", doRefresh);
+el.refreshOne?.addEventListener("click", doRefresh);
 el.claimAllAccounts.addEventListener("click", () => doClaimAllAccounts());
-el.refreshAll.addEventListener("click", doRefresh);
-el.firstLoginBtn.addEventListener("click", doFirstLogin);
+el.refreshAll.addEventListener("click", () => doRefreshAllAccounts());
+el.firstLoginBtn?.addEventListener("click", doFirstLogin);
 
 // 先完成握手再取数：桥还没出现就发请求，会让宿主那边看到的是
 // 一个「已加载但没消息」的页面，正好落进 10 秒判死的区间。
