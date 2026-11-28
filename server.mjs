@@ -35,6 +35,7 @@ import { readAccounts, resolveAccount, publicAccount } from "./src/accounts.mjs"
 import { createStateStore } from "./src/state.mjs"
 import { fetchTasks, firstLogin, PointsError } from "./src/points.mjs"
 import { claimTasks } from "./src/claim.mjs"
+import { claimAllAccounts } from "./src/batch.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const PAGE_DIR = join(HERE, "page")
@@ -471,6 +472,99 @@ export async function startServer(opts = {}) {
         return sendJson(res, 200, result)
       } finally {
         inflight.delete(lockKey)
+      }
+    }
+
+    // ── 全部账号一键领取 ──────────────────────────────────
+    //
+    // 语义：逐个账号判断，已领完的跳过、没缓存的先读上游。
+    // 串行执行，见 src/batch.mjs 顶部说明。
+    if (path === "/api/claim-all" && (req.method === "POST" || req.method === "GET")) {
+      const busyBefore = inflight.size > 0
+      if (busyBefore) {
+        return sendJson(res, 200, {
+          ok: false,
+          error: "有账号正在领取，等它跑完再点",
+        })
+      }
+
+      const list = readAccounts(configDir)
+      if (!Array.isArray(list) || !list.length) {
+        return sendJson(res, 200, { ok: false, error: "没读到账号" })
+      }
+
+      const batchKey = "__claim-all__"
+      const task = (async () => {
+        const outcome = await claimAllAccounts({
+          accounts: list,
+          labelOf: (a) => String(publicAccount(a).accountId ?? a.uid),
+          view: (uid) => {
+            const cached = store.get(uid)
+            const snapshot = cached?.tasks ?? null
+            return snapshot
+              ? {
+                  unclaimed: snapshot.unclaimed ?? null,
+                  total: snapshot.total ?? null,
+                  tasks: snapshot.tasks ?? null,
+                }
+              : null
+          },
+          isBusy: (uid) => inflight.has(uid),
+          withAccount: async (uid, fn) => {
+            try {
+              const r = await withAccount(uid, fn)
+              return { ok: true, result: r }
+            } catch (error) {
+              return {
+                ok: false,
+                status: error?.status ?? 0,
+                error: String(error?.message ?? error),
+              }
+            }
+          },
+          refresh: async ({ account }) => {
+            const read = await fetchTasks({
+              baseUrl,
+              session: account.session,
+              fetchImpl: doFetch,
+            })
+            store.set(account.uid, {
+              at: Date.now(),
+              dailyBalance: read.dailyBalance ?? null,
+              earned: read.earned ?? 0,
+              total: read.total ?? TOTAL_POINTS,
+              unclaimed: read.unclaimed ?? null,
+              settled: read.settled ?? null,
+              upstreamEarned: read.upstreamEarned ?? null,
+              tasks: read.tasks ?? null,
+            })
+            return { ok: true }
+          },
+          claim: async ({ account }) =>
+            claimTasks({
+              baseUrl,
+              session: account.session,
+              fetchImpl: doFetch,
+              log: (m) => log.info?.(`[loomywork] ${account.uid} ${m}`),
+            }),
+          log: (m) => log.info?.(`[loomywork] ${m}`),
+        })
+
+        return {
+          ok: true,
+          batch: outcome.items,
+          summary: outcome.summary,
+          totals: outcome.totals,
+          accounts: readAccounts(configDir).map(accountView),
+        }
+      })()
+
+      inflight.set(batchKey, task)
+      try {
+        const result = await task
+        return sendJson(res, 200, result)
+      } finally {
+        inflight.delete(batchKey)
       }
     }
 

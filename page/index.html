@@ -36,6 +36,26 @@
     <!-- 账号切换：两个账号并排，点谁就切到谁 -->
     <nav id="account-tabs" class="tabs" aria-label="账号"></nav>
 
+    <!-- 全部账号批量领取。
+         语义：已领完的账号跳过、没缓存的先读上游，逐个串行跑。
+         判据与实现在 src/batch.mjs；这里只负责呈现。 -->
+    <section id="batch-bar" class="batch-bar">
+      <div class="batch-info">
+        <span id="batch-sum" class="batch-sum">统计中…</span>
+        <span id="batch-hint" class="batch-hint">已领完的账号会自动跳过</span>
+      </div>
+      <button id="claim-all-accounts" class="btn btn-primary btn-batch" type="button">
+        <span class="btn-text">全部账号一键领取</span>
+        <span class="spinner" aria-hidden="true"></span>
+      </button>
+    </section>
+
+    <!-- 批量结果：每个账号一行 -->
+    <section id="batch-result" class="batch-result" hidden>
+      <h2 id="batch-result-head">批量结果</h2>
+      <ul id="batch-result-list" class="batch-list"></ul>
+    </section>
+
     <main id="main" class="main">
       <section id="empty" class="empty" hidden>
         <div class="empty-mark" aria-hidden="true"></div>
