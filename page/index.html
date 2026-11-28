@@ -47,7 +47,7 @@
         <span id="batch-hint" class="batch-hint">已领完的账号会自动跳过</span>
       </div>
       <div class="batch-actions">
-        <button id="refresh-all" class="btn btn-ghost btn-half" type="button">
+        <button id="refresh-all" class="btn btn-primary btn-half" type="button">
           <span class="btn-text">全部刷新</span>
           <span class="spinner" aria-hidden="true"></span>
         </button>
@@ -56,12 +56,6 @@
           <span class="spinner" aria-hidden="true"></span>
         </button>
       </div>
-    </section>
-
-    <!-- 批量结果：每个账号一行 -->
-    <section id="batch-result" class="batch-result" hidden>
-      <h2 id="batch-result-head">批量结果</h2>
-      <ul id="batch-result-list" class="batch-list"></ul>
     </section>
 
     <main id="main" class="main">
@@ -74,53 +68,66 @@
       </section>
 
       <div id="content" hidden>
-        <!-- 概览 -->
-        <section class="overview">
-          <article class="stat">
-            <span class="stat-label">已领取</span>
-            <strong id="stat-earned" class="stat-value">–</strong>
-            <span id="stat-total" class="stat-hint">共 10000 分</span>
-          </article>
-          <article class="stat">
-            <span class="stat-label">未完成</span>
-            <strong id="stat-unclaimed" class="stat-value">–</strong>
-            <span class="stat-hint">项任务</span>
-          </article>
-          <article class="stat">
-            <span class="stat-label">每日赠送</span>
-            <strong id="stat-daily" class="stat-value">–</strong>
-            <span class="stat-hint">今日剩余</span>
-          </article>
-          <article class="stat">
-            <span class="stat-label">快照时间</span>
-            <strong id="stat-cached" class="stat-value stat-value-sm">–</strong>
-            <span id="stat-source" class="stat-hint">本机缓存</span>
-          </article>
+
+        <!-- 当前账号一行摘要：比四个大卡片省一半高度 -->
+        <section class="summary-row">
+          <div class="sum-item">
+            <span class="sum-label">余额</span>
+            <strong id="stat-earned" class="sum-value">–</strong>
+          </div>
+          <div class="sum-item">
+            <span class="sum-label">待领</span>
+            <strong id="stat-unclaimed" class="sum-value">–</strong>
+          </div>
+          <div class="sum-item">
+            <span class="sum-label">今日</span>
+            <strong id="stat-daily" class="sum-value">–</strong>
+          </div>
+          <div class="sum-item sum-item-wide">
+            <span class="sum-label">上次读取</span>
+            <strong id="stat-cached" class="sum-value sum-small">–</strong>
+          </div>
         </section>
 
-        <div id="auth-banner" class="banner banner-error" hidden>
-          <strong>登录已失效</strong>
+        <!-- 隐藏的旧字段：保留 DOM 引用，避免 app.js 里 null 访问 -->
+        <span id="stat-total" hidden></span>
+        <span id="stat-source" hidden></span>
+
+        <div id="auth-banner" class="auth-banner" hidden>
           <span id="auth-banner-text"></span>
         </div>
 
-        <!-- 批量动作 -->
-        <section class="actions">
-          <button id="claim-all" class="btn btn-primary" type="button">
-            <span class="btn-text">一键领取全部未完成</span>
-            <span class="spinner" aria-hidden="true"></span>
-          </button>
-        </section>
-
         <p id="claim-summary" class="summary" hidden></p>
 
-        <!-- 任务清单，按板块分组由 JS 插入 -->
+        <!-- 单账号动作：只对当前选中的号生效 -->
         <section id="groups" class="groups"></section>
 
-        <!-- 领取结论明细 -->
         <section id="last-claim" class="last-claim" hidden>
-          <h2>上次领取结论</h2>
-          <p id="last-claim-head" class="last-claim-head"></p>
-          <ul id="last-claim-list" class="last-claim-list"></ul>
+          <h2 id="last-claim-head"></h2>
+          <ul id="last-claim-list"></ul>
+        </section>
+
+        <!-- 账号积分表：每个号一行，填满页面下半部。
+             这一块同时承担「批量结果」的职责 —— 它们本是同一份数据。 -->
+        <!-- batch-result 的容器已并入积分表；保留 id 供旧代码引用 -->
+        <div id="batch-result" hidden><h2 id="batch-result-head"></h2></div>
+
+        <section id="scoreboard" class="scoreboard">
+          <header class="score-head">
+            <h2>账号积分</h2>
+            <span id="score-note" class="score-note"></span>
+          </header>
+          <div class="score-table">
+            <div class="score-row score-row-head">
+              <span class="score-c-account">账号</span>
+              <span class="score-c-points">积分</span>
+              <span class="score-c-todo">待领</span>
+              <span class="score-c-state">状态</span>
+            </div>
+            <div id="score-body" class="score-body"></div>
+          </div>
+          <!-- 批量执行结果放在表下方，一行一句 -->
+          <ul id="batch-result-list" class="batch-list"></ul>
         </section>
       </div>
     </main>

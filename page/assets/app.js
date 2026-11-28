@@ -79,6 +79,8 @@ const ROUTE = {
   refresh: "api/refresh",
   firstLogin: "api/first-login",
   claim: "api/claim",
+  "claim-all": "api/claim-all",
+  "refresh-all": "api/refresh-all",
 };
 
 function endpoint(name) {
@@ -209,6 +211,8 @@ const el = {
   batchResult: $("batch-result"),
   batchResultHead: $("batch-result-head"),
   batchResultList: $("batch-result-list"),
+  scoreBody: $("score-body"),
+  scoreNote: $("score-note"),
 };
 
 // ── 小工具 ──────────────────────────────────────────────────────────────
@@ -375,12 +379,30 @@ function activeAccount() {
 
 // ── 渲染 ────────────────────────────────────────────────────────────────
 
+/**
+ * 逐段渲染：某一段炸了不影响其他段。
+ *
+ * # 为什么
+ *
+ * render() 里任何一处 null 访问都会抛 TypeError，被最外层 catch 兜成
+ * 「连不上本机服务」—— 用户看到的原因和真实原因完全无关。分段容错后，
+ * 坏掉的那一段在控制台留痕，其余照常画出来。
+ */
+function safeRender(name, fn) {
+  try {
+    fn();
+  } catch (error) {
+    console.error(`[loomywork] 渲染 ${name} 失败:`, error?.message ?? error);
+  }
+}
+
 function render() {
-  renderTabs();
-  renderBatchBar();
-  renderBody();
-  renderButtons();
-  renderFooter();
+  safeRender("tabs", renderTabs);
+  safeRender("batch", renderBatchBar);
+  safeRender("score", renderScoreboard);
+  safeRender("body", renderBody);
+  safeRender("buttons", renderButtons);
+  safeRender("footer", renderFooter);
 }
 
 function renderTabs() {
@@ -467,13 +489,37 @@ function renderBody() {
   const earned = typeof acc.earned === "number" ? acc.earned : null;
   const total = typeof acc.total === "number" ? acc.total : state.totalPoints;
 
-  el.statEarned.textContent = unread ? "—" : (earned === null ? "–" : fmtPoints(earned));
-  el.statTotal.textContent = unread ? "还没读过" : `共 ${fmtPoints(total)} 分`;
+  // ⚠ 「余额」与「任务分」是两个不同的数，不能混用同一个位置。
+  //
+  //   余额   = acc.balance.total   供应商面板显示的那个数（永久 + 今日）
+  //   任务分 = acc.earned          8 项新手任务的分值合计，上限 10000
+  //
+  // 之前把任务分当成「已领取」显示，和供应商面板对不上（10000 vs 20000）。
+  const bal = acc.balance;
+  el.statEarned.textContent = unread
+    ? "—"
+    : bal && typeof bal.total === "number"
+      ? fmtPoints(bal.total)
+      : earned === null
+        ? "–"
+        : fmtPoints(earned);
+  el.statTotal.textContent = unread
+    ? "还没读过"
+    : bal && typeof bal.permanent === "number"
+      ? `永久 ${fmtPoints(bal.permanent)}`
+      : `任务分 ${fmtPoints(earned ?? 0)} / ${fmtPoints(total)}`;
   el.statUnclaimed.textContent = unread || typeof acc.unclaimed !== "number"
     ? "—"
     : String(acc.unclaimed);
-  el.statDaily.textContent =
-    typeof acc.dailyBalance === "number" ? fmtPoints(acc.dailyBalance) : "—";
+  // 今日赠送：balance.daily 与 dailyBalance 是同一件事，
+  // 前者来自 /points/balance（供应商同源），后者来自首登接口的返回值。
+  const dailyNum =
+    acc.balance && typeof acc.balance.daily === "number"
+      ? acc.balance.daily
+      : typeof acc.dailyBalance === "number"
+        ? acc.dailyBalance
+        : null;
+  el.statDaily.textContent = dailyNum === null ? "—" : fmtPoints(dailyNum);
   el.statCached.textContent = fmtAgo(acc.cachedAt);
   el.statSource.textContent = unread ? "点「读上游进度」" : "本机缓存";
 
@@ -633,6 +679,22 @@ function renderLastClaim(acc) {
   }
 }
 
+/**
+ * 按钮态设置：元素不在页面上就跳过。
+ *
+ * 页面删掉某个按钮后，el.xxx 会是 null。直接赋 .disabled 会抛 TypeError，
+ * 而那个异常会被最外层 catch 兜成「连不上本机服务」，误导排查方向。
+ *
+ * @param {HTMLElement|null} node
+ * @param {boolean} disabled
+ * @param {boolean} [busy]
+ */
+function setBtn(node, disabled, busy) {
+  if (!node) return;
+  node.disabled = Boolean(disabled);
+  if (typeof busy === "boolean") node.classList.toggle("is-busy", busy);
+}
+
 function renderButtons() {
   const acc = activeAccount();
   const busyClaim = state.busy.has("claim");
@@ -640,24 +702,35 @@ function renderButtons() {
   const busyLogin = state.busy.has("first-login");
   const authBroken = Boolean(acc?.authError);
 
-  el.claimAll.disabled = !acc || busyClaim || authBroken;
-  el.refreshOne.disabled = !acc || busyRefresh || busyClaim;
-  el.firstLoginBtn.disabled = !acc || busyLogin || authBroken;
-  el.refreshAll.disabled =
-    state.busy.has("refreshAll") || state.busy.has("batch") || busyClaim;
+  // ⚠ 用 setBtn() 而不是直接点属性。
+  //
+  // 「读上游进度」「刷新每日积分」两个按钮已经从页面移除，el 引用是 null。
+  // 直接写 el.refreshOne.disabled 会抛 TypeError，把整个 render() 打断，
+  // 最后落到最外层 catch 报成「连不上本机服务」—— 错因和真实原因完全无关。
+  setBtn(el.claimAll, !acc || busyClaim || authBroken, busyClaim);
+  setBtn(el.refreshOne, !acc || busyRefresh || busyClaim, busyRefresh);
+  setBtn(el.firstLoginBtn, !acc || busyLogin || authBroken, busyLogin);
+  setBtn(
+    el.refreshAll,
+    state.busy.has("refreshAll") || state.busy.has("batch") || busyClaim,
+    state.busy.has("refreshAll"),
+  );
+  setBtn(
+    el.claimAllAccounts,
+    state.busy.has("batch") || state.busy.has("refreshAll") || busyClaim,
+    state.busy.has("batch"),
+  );
 
-  el.claimAll.classList.toggle("is-busy", busyClaim);
-  el.refreshOne.classList.toggle("is-busy", busyRefresh);
-  el.firstLoginBtn.classList.toggle("is-busy", busyLogin);
-  el.refreshAll.classList.toggle("is-busy", state.busy.has("refreshAll"));
-
-  if (acc && acc.cachedAt && typeof acc.unclaimed === "number" && acc.unclaimed === 0) {
-    el.claimAll.querySelector(".btn-text").textContent = "已全部完成";
-  } else if (acc && !acc.cachedAt) {
-    // 没读过就别说「一键领取全部」—— 不知道有几个能领。
-    el.claimAll.querySelector(".btn-text").textContent = "先读上游进度";
-  } else {
-    el.claimAll.querySelector(".btn-text").textContent = "一键领取全部未完成";
+  const claimLabel = el.claimAll?.querySelector(".btn-text");
+  if (claimLabel) {
+    if (acc && acc.cachedAt && typeof acc.unclaimed === "number" && acc.unclaimed === 0) {
+      claimLabel.textContent = "已全部完成";
+    } else if (acc && !acc.cachedAt) {
+      // 没读过就别说「一键领取全部」—— 不知道有几个能领。
+      claimLabel.textContent = "先读上游进度";
+    } else {
+      claimLabel.textContent = "一键领取全部未完成";
+    }
   }
 }
 
@@ -815,10 +888,121 @@ async function doClaimAll() {
 // 「已领完被跳过的号数」。前端不重算，避免两边口径不一致。
 
 /** 批量条上那行总览：待领几个号、已领完几个号。 */
+/**
+ * 账号积分表：每个账号一行。
+ *
+ * 列：账号 / 积分 / 待领 / 状态
+ *
+ * # 为什么「未读」不能显示成 0
+ *
+ * cachedAt 为 0 时 is-read 才有区别：那表示还没读过上游，不是「一分没领」。
+ * 显示 0 会误导用户以为任务没做，实际只是没数据。
+ */
+function renderScoreboard() {
+  if (!el.scoreBody) return;
+
+  el.scoreBody.textContent = "";
+
+  if (!state.accounts.length) {
+    const empty = document.createElement("p");
+    empty.className = "score-empty";
+    empty.textContent = "还没有读到账号";
+    el.scoreBody.append(empty);
+    if (el.scoreNote) el.scoreNote.textContent = "";
+    return;
+  }
+
+  for (const acc of state.accounts) {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "score-row";
+    if (acc.uid === activeAccount()?.uid) row.classList.add("is-active");
+    row.addEventListener("click", () => {
+      if (state.activeUid === acc.uid) return;
+      state.activeUid = acc.uid;
+      state.summary = null;
+      state.claimResult = null;
+      render();
+    });
+
+    const name = document.createElement("span");
+    name.className = "score-c-account";
+    const short = acc.nickname || acc.phone || acc.uid.slice(0, 8);
+    name.textContent = short;
+
+    const points = document.createElement("span");
+    points.className = "score-c-points";
+    // 表里显示「余额」—— 这是用户会在供应商面板核对的数字。
+    // 读不到余额时才退回任务分，并加 ~ 前缀标明不是账本数。
+    if (!acc.cachedAt) {
+      points.textContent = "—";
+    } else if (acc.balance && typeof acc.balance.total === "number") {
+      points.textContent = fmtPoints(acc.balance.total);
+    } else {
+      points.textContent = `~${fmtPoints(acc.earned ?? 0)}`;
+    }
+
+    const todo = document.createElement("span");
+    todo.className = "score-c-todo";
+    if (acc.authError) {
+      todo.textContent = "—";
+    } else if (!acc.cachedAt) {
+      todo.textContent = "未读";
+    } else if (typeof acc.unclaimed === "number") {
+      todo.textContent = acc.unclaimed === 0 ? "0" : String(acc.unclaimed);
+      if (acc.unclaimed === 0) todo.classList.add("is-done");
+    } else {
+      todo.textContent = "—";
+    }
+
+    const state_ = document.createElement("span");
+    state_.className = "score-c-state";
+    if (acc.authError) {
+      state_.textContent = "失效";
+      state_.classList.add("is-err");
+    } else if (!acc.cachedAt) {
+      state_.textContent = "未读";
+      state_.classList.add("is-unread");
+    } else if (acc.unclaimed === 0) {
+      state_.textContent = "已领完";
+      state_.classList.add("is-done");
+    } else if (typeof acc.unclaimed === "number" && acc.unclaimed > 0) {
+      state_.textContent = "待领";
+      state_.classList.add("is-todo");
+    } else {
+      state_.textContent = "—";
+    }
+
+    row.append(name, points, todo, state_);
+    el.scoreBody.append(row);
+  }
+
+  // 表头右侧的汇总
+  if (el.scoreNote) {
+    // 合计用余额口径，和每行的数字保持同源
+    const totalPoints = state.accounts.reduce((sum, a) => {
+      if (!a.cachedAt) return sum;
+      const v =
+        a.balance && typeof a.balance.total === "number"
+          ? a.balance.total
+          : Number(a.earned ?? 0);
+      return sum + v;
+    }, 0);
+    const done = state.accounts.filter((a) => a.unclaimed === 0).length;
+    const unread = state.accounts.filter((a) => !a.cachedAt && !a.authError).length;
+    const bits = [`合计 ${fmtPoints(totalPoints)}`];
+    if (done) bits.push(`${done} 已领完`);
+    if (unread) bits.push(`${unread} 未读`);
+    el.scoreNote.textContent = bits.join(" · ");
+  }
+}
+
 function renderBatchBar() {
+  if (!el.batchSum) return; // 区块不在页面上，直接跳过
+
   if (!state.accounts.length) {
     el.batchSum.textContent = "还没有账号";
-    el.claimAllAccounts.disabled = true;
+    if (el.claimAllAccounts) el.claimAllAccounts.disabled = true;
     return;
   }
 
@@ -837,31 +1021,45 @@ function renderBatchBar() {
   if (broken) parts.push(`${broken} 个号登录失效`);
   el.batchSum.textContent = parts.length ? parts.join(" · ") : `${state.accounts.length} 个账号`;
 
-  el.batchHint.textContent = pending
-    ? "已领完的账号会自动跳过"
-    : "全部账号都已领完，点了也不会重复上报";
+  if (el.batchHint) {
+    el.batchHint.textContent = pending
+      ? "已领完的账号会自动跳过"
+      : "全部账号都已领完，点了也不会重复上报";
+  }
 
-  el.claimAllAccounts.disabled = state.busy.has("batch") || pending === 0;
+  if (el.claimAllAccounts) {
+    el.claimAllAccounts.disabled = state.busy.has("batch") || pending === 0;
+  }
 }
 
 /** 批量结果列表：每个账号一行。 */
 function renderBatchResult(items) {
+  if (!el.batchResult || !el.batchResultList) return;
   if (!Array.isArray(items) || !items.length) {
     el.batchResult.hidden = true;
     return;
   }
+  // 只显示有信息量的三类；「已领完 / 跳过」表格里已经写了，不重复。
+  const SILENT_OUTCOMES = new Set(["already", "skipped"]);
+  const shown = items.filter((it) => !SILENT_OUTCOMES.has(it.outcome));
+
+  if (!shown.length) {
+    el.batchResult.hidden = true;
+    el.batchResultList.textContent = "";
+    return;
+  }
+
   el.batchResult.hidden = false;
   el.batchResultList.textContent = "";
 
   const ICON = {
     claimed: "✓",
-    already: "✓",
+    todo: "•",
     partial: "!",
     failed: "×",
-    skipped: "–",
   };
 
-  for (const it of items) {
+  for (const it of shown) {
     const li = document.createElement("li");
     li.className = `batch-item batch-${it.outcome}`;
 
@@ -878,6 +1076,7 @@ function renderBatchResult(items) {
     const bits = [];
     if (it.claimedCount) bits.push(`+${it.claimedCount} 项`);
     if (it.earnedDelta) bits.push(`+${fmtPoints(it.earnedDelta)} 积分`);
+    // 刷新场景没有领取量，直接用后端给的 detail（「待领 3 项」/「登录失效」）
     if (!bits.length) bits.push(it.detail || "");
     detail.textContent = bits.join(" · ");
 
@@ -941,14 +1140,19 @@ async function doRefreshAllAccounts() {
     const data = await apiPost("refresh-all", {});
     if (!data.ok) throw new Error(data.error || "读取失败");
 
-    const items = (data.batch || []).map((it) => ({
-      uid: it.uid,
-      label: it.label,
-      outcome: it.outcome === "failed" ? "failed" : it.unclaimed > 0 ? "claimed" : "already",
-      claimedCount: 0,
-      earnedDelta: 0,
-      detail: it.detail || "",
-    }));
+    // 刷新是纯读操作，不存在「领取」这回事：
+    // 只把「读取失败」和「仍有未完成项」两类拿出来提示，
+    // 其余（已领完）由积分表的状态列表达，不重复。
+    const items = (data.batch || [])
+      .filter((it) => it.outcome === "failed" || (typeof it.unclaimed === "number" && it.unclaimed > 0))
+      .map((it) => ({
+        uid: it.uid,
+        label: it.label,
+        outcome: it.outcome === "failed" ? "failed" : "todo",
+        claimedCount: 0,
+        earnedDelta: 0,
+        detail: it.detail || "",
+      }));
     renderBatchResult(items);
 
     const totals = data.totals ?? {};
@@ -968,10 +1172,11 @@ async function doRefreshAllAccounts() {
   }
 }
 
-el.claimAll.addEventListener("click", () => doClaimAll());
+// 全部用可选链：页面上少一个按钮，不能让整个脚本在加载阶段就崩。
+el.claimAll?.addEventListener("click", () => doClaimAll());
 el.refreshOne?.addEventListener("click", doRefresh);
-el.claimAllAccounts.addEventListener("click", () => doClaimAllAccounts());
-el.refreshAll.addEventListener("click", () => doRefreshAllAccounts());
+el.claimAllAccounts?.addEventListener("click", () => doClaimAllAccounts());
+el.refreshAll?.addEventListener("click", () => doRefreshAllAccounts());
 el.firstLoginBtn?.addEventListener("click", doFirstLogin);
 
 // 先完成握手再取数：桥还没出现就发请求，会让宿主那边看到的是

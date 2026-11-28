@@ -26,6 +26,7 @@ import {
   AUTH_ERROR_CODES,
   TASK_DEFS,
   TOTAL_POINTS,
+  BALANCE_PATH,
   REQUEST_TIMEOUT_MS,
 } from "./constants.mjs"
 
@@ -122,6 +123,42 @@ export async function firstLogin(opts) {
   return { dailyBalance, raw: data ?? null }
 }
 
+
+/**
+ * 读**真实账本余额**（与供应商面板同口径）。
+ *
+ * # 与 fetchTasks 的 earned 不是一回事
+ *
+ *   fetchTasks.earned   8 项任务分值的合计，上限 10000，是「进度」
+ *   fetchBalance.total  账本余额，含每日赠送与消费，
+ *                       是供应商面板上「余额」那个数
+ *
+ * 界面要把「余额」显示成后者，否则和 magpie 供应商页面对不上。
+ *
+ * # 字段口径（照抄 magpie-plugin-loomy-auth/src/api.mjs）
+ *
+ *   permanent = data.balance             永久积分；读不到返回 null，绝不编造 0
+ *   daily     = data.dailyBalance ?? 0   今日赠送额度
+ *   total     = data.availableBalance ?? permanent + daily
+ *
+ * @returns {Promise<{permanent: number, daily: number, total: number}|>}
+ *   读不到核心字段时返回 null —— 让上层显示「—」，不要显示 0
+ */
+export async function fetchBalance(opts) {
+  const data = await callPoints({ ...opts, path: BALANCE_PATH, method: "GET" })
+
+  const readNum = (v) => (typeof v === "number" && Number.isFinite(v) ? v : undefined)
+
+  const permanent = readNum(data?.balance)
+  // balance 是核心字段：读不到说明上游形状变了，不编造成 0
+  if (permanent === undefined) return null
+
+  const daily = readNum(data?.dailyBalance) ?? 0
+  const total = readNum(data?.availableBalance) ?? permanent + daily
+
+  return { permanent, daily, total }
+}
+
 /**
  * 读任务清单与进度。
  *
@@ -132,7 +169,12 @@ export async function firstLogin(opts) {
  *   claimedPoints: number}>}
  */
 export async function fetchTasks(opts) {
-  const data = await callPoints({ ...opts, path: TASKS_PATH, method: "GET" })
+  // 账本余额与任务清单互不依赖，并发取。
+  // balance 失败不能拖垮任务读取 —— 余额读不到就返回 null，界面显示「—」。
+  const [data, balance] = await Promise.all([
+    callPoints({ ...opts, path: TASKS_PATH, method: "GET" }),
+    fetchBalance(opts).catch(() => null),
+  ])
   const rawMap = data?.tasks && typeof data.tasks === "object" ? data.tasks : {}
 
   /** @type {Record<string, boolean>} */
@@ -163,6 +205,14 @@ export async function fetchTasks(opts) {
     total: upstreamTotal ?? TOTAL_POINTS,
     unclaimed,
     settled: unclaimed === 0,
+    // 账本余额：与供应商面板同口径。读不到就是 null，界面显示「—」。
+    balance: balance
+      ? {
+          permanent: balance.permanent,
+          daily: balance.daily,
+          total: balance.total,
+        }
+      : null,
   }
 }
 

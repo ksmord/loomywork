@@ -315,6 +315,8 @@ export async function startServer(opts = {}) {
       settled: snapshot?.settled ?? null,
       tasks: snapshot?.tasks ?? null,
       upstreamEarned: snapshot?.upstreamEarned ?? null,
+      // 账本余额：供应商面板显示的「余额」就是它（永久 + 今日）
+      balance: snapshot?.balance ?? null,
       lastClaim: cached?.lastClaim ?? null,
       authError: failure?.message ?? null,
       authErrorAt: failure?.at ?? 0,

@@ -27,9 +27,13 @@ const base = { baseUrl: "https://example.test", session: "SESS", fetchImpl: null
 test("鉴权头是 token，不是 Authorization", async () => {
   const f = stubFetch({ code: "000000", data: { tasks: {} } })
   await fetchTasks({ ...base, fetchImpl: f })
-  assert.equal(f.calls.length, 1)
-  assert.equal(f.calls[0].init.headers.token, "SESS")
-  assert.equal(f.calls[0].init.headers.Authorization, undefined)
+  // fetchTasks 并发读 tasks 与 balance 两个端点，所以不止 1 次请求。
+  // 要守的是语义：每个请求都必须带 token，且都不带 Authorization。
+  assert.ok(f.calls.length >= 1)
+  for (const c of f.calls) {
+    assert.equal(c.init.headers.token, "SESS")
+    assert.equal(c.init.headers.Authorization, undefined)
+  }
 })
 
 test("业务错误即使 HTTP 200 也必须抛", async () => {
