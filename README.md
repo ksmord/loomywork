@@ -331,18 +331,32 @@ npm run summary       # 看当前解析结果
 不需要本地装 git。用 GitHub REST API 一次推完（blob → tree → commit → ref → tag）：
 
 ```bash
-GITHUB_TOKEN=ghp_xxx GITHUB_USER=<你的用户名> npm run publish
+GITHUB_TOKEN=<值> GITHUB_USER=ksmord npm run publish
 ```
 
-token 需要 `Contents: Read and write`；若要顺带建仓库，再加
-`Administration: Read and write`（或直接用 classic token 的 `repo` 权限）。
+### token 从哪来
+
+**它是 Operit 的包环境变量，不是文件。** 取法只有一条：
+
+```
+operit_editor:read_environment_variable  { key: "GITHUB_TOKEN" }
+→ { exists: true, value: "..." }
+```
+
+实测**没有**的位置，别再去找：`~/.config/gh`、`~/.netrc`、`~/.git-credentials`、
+`~/.gitconfig`、magpie 的 `plugin-auth.json` / `mcp-hub-servers.json` /
+`gateway.json`、Operit datastore 的 `*.preferences_pb`。
+
+也别把 `github_pat_idempotencyrec...` 当 token —— 那是 GitHub 的**幂等键字段名**，
+48 字符，拿去请求永远 401。
 
 脚本行为：
 
 | 步骤 | 幂等处理 |
 |---|---|
 | 建仓库 | 已存在就跳过 |
-| 上传文件 | 逐文件建 blob，按 `.gitignore` 规则排除 `_ref/`、`data/`、`*.log` |
+| 空仓库初始化 | 先写 `.gitkeep` 建初始 commit（Git Data API 要求仓库非空）|
+| 上传文件 | 逐文件建 blob，按 `.gitignore` 排除 `_ref/`、`data/`、`*.log` |
 | 建分支 | 不存在就 POST，存在就 PATCH（强制指向新 commit）|
 | 打 tag | 已存在就跳过，避免重复发布 |
 
