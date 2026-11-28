@@ -19,14 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-上游出处说明
-
-本项目的协议知识（端点、成功码、任务注册表、分值）来自：
-
-  L0NE-6/Loomy-Daily  https://github.com/L0NE-6/Loomy-Daily
-
-该上游项目同样以 MIT 许可发布。本插件是它的 magpie 侧边页移植，
-不包含其登录、推送、定时任务、邀请码等功能。

@@ -90,7 +90,7 @@ function collectFiles(dir, base = dir) {
 }
 
 /** 带 token 的请求。非 2xx 把响应体一起抛出来 —— GitHub 的错误原因都写在里面。 */
-async function api(token, method, path, body) {
+async function apiOnce(token, method, path, body) {
   const res = await fetch(`${API}${path}`, {
     method,
     headers: {
@@ -116,6 +116,34 @@ async function api(token, method, path, body) {
     throw err
   }
   return data
+}
+
+
+/**
+ * 带重试的 api()。
+ *
+ * 实测：Android 上连续 POST /git/blobs 会被中间层掐断，报 `fetch failed`。
+ * 脚本幂等（blob 用内容哈希，tree/commit 可重建），所以退避重试安全。
+ */
+async function api(...args) {
+  const attempts = 4
+  let lastError
+  for (let i = 0; i < attempts; i += 1) {
+    try {
+      return await apiOnce(...args)
+    } catch (error) {
+      lastError = error
+      const message = String(error?.message ?? error)
+      const transient = /fetch failed|ECONNRESET|ETIMEDOUT|socket hang up|network|502|503|504/i.test(
+        message,
+      )
+      if (!transient || i === attempts - 1) throw error
+      const wait = 800 * 2 ** i
+      console.error(`  重试 ${i + 1}/${attempts - 1}（${message.slice(0, 60)}），等 ${wait}ms`)
+      await new Promise((resolve) => setTimeout(resolve, wait))
+    }
+  }
+  throw lastError
 }
 
 /** 仓库里有没有任何 commit。空仓库只能走 Contents API 初始化。 */
