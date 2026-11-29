@@ -189,8 +189,16 @@ export async function fetchTasks(opts) {
 
   const earned = tasks.reduce((sum, t) => sum + (t.done ? t.points : 0), 0)
   const unclaimed = tasks.filter((t) => !t.done).length
-  const upstreamEarned = typeof data?.earned === "number" ? data.earned : null
-  const upstreamTotal = typeof data?.total === "number" ? data.total : null
+  // ⚠ 审计确认项 ⑦：原来只判 typeof number，NaN 会穿透。
+  //
+  // `typeof NaN === "number"` 是 true，所以上游只要回一个 NaN（或 1e999 →
+  // Infinity），upstreamEarned 就变成 NaN。之后 earnedDelta = NaN、
+  // earnedMatchesTasks 恒 false，界面永远挂着「上游积分增量 NaN 与任务分值
+  // X 不一致」，而且 NaN 会一路写进状态文件。
+  // 口径与 fetchBalance 里的 readNum 一致：只接受有限数字。
+  const finite = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null)
+  const upstreamEarned = finite(data?.earned)
+  const upstreamTotal = finite(data?.total)
 
   // ⚠ 实测（2026-11-28）：上游 `earned` 是 tasks 的**派生值**，
   // 即 ∑ 已完成任务分值，和 `total` 一起给出，不是账本余额。

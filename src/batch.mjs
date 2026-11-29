@@ -143,12 +143,23 @@ export async function claimAllAccounts(opts) {
     claimedTotal += confirmed
     earnedTotal += delta
 
+    // ⚠ 审计确认项 ⑥：alreadyCount 原来写 (after?.tasks?.length ?? 0) - confirmed。
+    //
+    // after 是**缓存视图**，不是 claim 的 after。缓存没写成功（例如回读失败路径
+    // 现在不再覆盖缓存），它是旧值甚至 null → 0 - confirmed 直接出现负数，
+    // 界面上「本来已完成 -3 项」这种数字会闹笑话。
+    // 含义要的是「本批没有新领取、而且本来就已经完成」的项数，正确来源是
+    // claim.results 里 status === "already_done" 的条数。
+    const alreadyDone = Array.isArray(claim.results)
+      ? claim.results.filter((r) => r?.status === "already_done").length
+      : 0
+
     items.push({
       uid: account.uid,
       label,
       outcome: pending > 0 ? "partial" : confirmed > 0 ? "claimed" : "already",
       claimedCount: confirmed,
-      alreadyCount: (after?.tasks?.length ?? 0) - confirmed,
+      alreadyCount: Math.max(0, alreadyDone),
       earnedDelta: delta,
       total: after?.total ?? 0,
       detail: claim.summary || "",

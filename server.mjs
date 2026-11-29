@@ -453,16 +453,26 @@ export async function startServer(opts = {}) {
 
         const claim = outcome.result
         const cached = store.get(outcome.account.uid)
+        // ⚠ 审计确认项 ③（服务端一侧）：claim.after 现在可能是 null。
+        //
+        // 回读失败时 claim.mjs 不再用「领取前快照」冒充「领取后观测」，
+        // 而是明确返回 after: null。这里绝不能用 `{ ...null }` 去写缓存 ——
+        // 那会把整份任务快照抹成只剩 dailyBalance，界面立刻变回「—」。
+        // 没有新观测就保留旧快照，只更新 lastClaim 的结论。
         store.write(outcome.account.uid, {
           at: Date.now(),
-          tasks: { ...claim.after, dailyBalance: cached?.tasks?.dailyBalance ?? null },
+          ...(claim.after
+            ? { tasks: { ...claim.after, dailyBalance: cached?.tasks?.dailyBalance ?? null } }
+            : {}),
           lastClaim: {
             at: Date.now(),
             summary: claim.summary,
             earnedDelta: claim.earnedDelta,
             expectedPoints: claim.expectedPoints,
-            pointsConfirmed: claim.pointsConfirmed,
+            // 两条异常路径与成功路径现在都带 pointsConfirmed，不再出现 undefined。
+            pointsConfirmed: claim.pointsConfirmed === true,
             results: claim.results,
+            skipped: Array.isArray(claim.skipped) ? claim.skipped : [],
           },
         })
         return { ok: true, claim, account: accountView(outcome.account) }
@@ -513,10 +523,19 @@ export async function startServer(opts = {}) {
               : null
           },
           isBusy: (uid) => inflight.has(uid),
+          // ⚠ 真 bug（2026-11-29 审计）：withAccount 的正常失败路径**不抛异常**，
+          // 它直接返回 { ok:false, status, error }。原来的包装层无条件写
+          // `return { ok: true, result: r }`，于是：
+          //   withAccount → { ok:false, status:401, error:"登录失效" }
+          //   → 没 throw → 包装层返回 { ok:true, result:{ ok:false,... } }
+          //   → batch.mjs:119 `if (!run.ok)` 判 false，当成领取成功
+          //   → 取 run.result.confirmed（undefined）→ confirmed=0
+          //   → 该号显示「已全部领取」，登录失效被静默吞掉，用户永不重登。
+          // 修法：内层的 ok 必须透传，不能无条件写 ok:true。
           withAccount: async (uid, fn) => {
             try {
               const r = await withAccount(uid, fn)
-              return { ok: true, result: r }
+              return typeof r?.ok === "boolean" ? r : { ok: true, result: r }
             } catch (error) {
               return {
                 ok: false,
@@ -592,14 +611,20 @@ export async function startServer(opts = {}) {
                   unclaimed: snapshot.unclaimed ?? null,
                   earned: snapshot.earned ?? 0,
                   total: snapshot.total ?? null,
+                  // ⚠ 余额口径必须一起透出：否则「全部刷新」的结果里只有
+                  // 任务分 10000，和账号表的 20000 对不上。
+                  balance: snapshot.balance ?? null,
                   tasks: snapshot.tasks ?? null,
                 }
               : null
           },
+          // ⚠ 同一个真 bug 的第二处（refresh-all）：内层 ok 必须透传。
+          // 不然一个登录失效的号在「全部刷新」里会显示成「已全部领取」，
+          // 用户以为今天没事了，实际那个号一项都没读到。
           withAccount: async (uid, fn) => {
             try {
               const r = await withAccount(uid, fn)
-              return { ok: true, result: r }
+              return typeof r?.ok === "boolean" ? r : { ok: true, result: r }
             } catch (error) {
               return {
                 ok: false,

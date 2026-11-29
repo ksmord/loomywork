@@ -69,6 +69,11 @@ export async function refreshAllAccounts(opts) {
     const unclaimed = view?.unclaimed ?? null
     if (typeof unclaimed === "number" && unclaimed > 0) pending += 1
 
+    // ⚠ 口径统一（2026-11-29 审计）：原来这里回 earned/total，那是**任务分**
+    // （∑ 已完成任务，上限 10000）。而账号表用的是账本余额 balance.total
+    // （永久 15000 + 今日 5000 = 20000）。同一个界面上两个数打架，
+    // 用户会以为「刷新一下积分就掉了一半」。
+    // 这里把 balance 原样透出，earned/total 保留但明确是任务进度口径。
     items.push({
       uid: account.uid,
       label,
@@ -76,6 +81,8 @@ export async function refreshAllAccounts(opts) {
       unclaimed,
       earned: view?.earned ?? 0,
       total: view?.total ?? 0,
+      // 余额口径（与供应商面板一致）：读不到就是 null，界面显示「—」
+      balance: view?.balance ?? null,
       detail: unclaimed === 0 ? "已全部领取" : `待领 ${unclaimed ?? "?"} 项`,
     })
   }

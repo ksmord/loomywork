@@ -1,6 +1,6 @@
 {
   "name": "loomywork",
-  "version": "0.0.7",
+  "version": "0.0.8",
   "description": "magpie 侧边页插件：Loomy 每日首登积分 + 8 项新手任务一键领取。上游来自 github.com/L0NE-6/Loomy-Daily，协议常量由脚本自动解析同步，不手抄。",
   "type": "module",
   "main": "./index.mjs",
@@ -46,7 +46,7 @@
     "sync:check": "node scripts/sync-upstream.mjs --check",
     "sync:local": "node scripts/sync-upstream.mjs --file _ref/Loomy-Daily/loomy_daily.py",
     "summary": "node scripts/summary.mjs",
-    "publish": "node scripts/publish-github.mjs --tag v0.0.7"
+    "publish": "node scripts/publish-github.mjs --tag v0.0.8"
   },
   "magpie": {
     "name": "Loomy 任务",

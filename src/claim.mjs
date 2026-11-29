@@ -25,6 +25,33 @@ import { TASK_DEFS } from "./constants.mjs"
  */
 
 /**
+ * 找出「本批该上报但没上报」的 key。
+ *
+ * # 为什么要它
+ *
+ * 会话失效时循环 `break`，剩下的 key 连一次 POST 都没有。原来它们既不进
+ * results 也不进 confirmed，前端按 results.length 数项数就会比 wantKeys 少，
+ * 用户看到「只报了 3 项」以为插件漏了任务，实际是会话中途失效。
+ *
+ * 单独一栏而不是塞进 results：results 的每一项都对应一次真实上报，
+ * 混进去会让 status 的含义变模糊（unconfirmed 指的是「报了但没变」）。
+ *
+ * @param {string[]} wantKeys
+ * @param {Array<{key: string}>} attempts
+ * @param {string} reason
+ * @returns {Array<{key: string, title: string, points: number, reason: string}>}
+ */
+function buildSkipped(wantKeys, attempts, reason) {
+  const done = new Set(attempts.map((a) => a.key))
+  return wantKeys
+    .filter((k) => !done.has(k))
+    .map((k) => {
+      const def = TASK_DEFS.find((d) => d.key === k)
+      return { key: k, title: def?.title ?? k, points: def?.points ?? 0, reason }
+    })
+}
+
+/**
  * 领取一批任务，返回逐项结论。
  *
  * @param {object} opts
@@ -53,9 +80,16 @@ export async function claimTasks(opts) {
   log("读取领取前快照")
   const before = await fetchTasks(base)
 
+  // ⚠ 审计确认项 ①：opts.keys 必须去重。
+  //
+  // 重复 key 会让同一项被 POST 两次；并且第二次仍然「before.done=false →
+  // after.done=true」，于是 expectedPoints 把同一项的分值累加两遍，
+  // earnedMatchesTasks 永远判 false，界面天天提示「上游积分与任务分值不一致」。
+  //
+  // 去重放在「过滤未知 key」之前：未知 key 一起被丢掉，顺序不影响结果。
   const wantKeys =
     Array.isArray(opts.keys) && opts.keys.length
-      ? opts.keys.filter((k) => TASK_DEFS.some((d) => d.key === k))
+      ? [...new Set(opts.keys.map((k) => String(k)))].filter((k) => TASK_DEFS.some((d) => d.key === k))
       : before.tasks.filter((t) => !t.done).map((t) => t.key)
 
   if (!wantKeys.length) {
@@ -67,7 +101,14 @@ export async function claimTasks(opts) {
       results: [],
       earnedDelta: 0,
       expectedPoints: 0,
+      // ⚠ 审计确认项 ②：三条返回路径的契约必须一致。
+      //
+      // 原来这条带 pointsConfirmed、成功路径带 earnedMatchesTasks，而
+      // server.mjs 与 app.js 读的都是 pointsConfirmed —— 成功领取时它是
+      // undefined，前端把「领到分」判成「未确认」，配色与 toast 全错。
       pointsConfirmed: true,
+      earnedMatchesTasks: true,
+      skipped: [],
       summary: "8 项任务已全部完成，没有可领取的项",
     }
   }
@@ -114,26 +155,39 @@ export async function claimTasks(opts) {
   try {
     after = await fetchTasks(base)
   } catch (error) {
-    // 回读失败 ≠ 领取失败，但**绝不能**因此判成功。整批降级为 unconfirmed。
+    // 回读失败 ≠ 领取失败，但**绝不能**因此判成功、也**绝不能**拿旧快照冒充新观测。
+    //
+    // ⚠ 审计确认项 ③：原来这里写 after: before、afterDone: a.beforeDone ——
+    // 把「领取前快照」当成「领取后观测」返回，server.mjs 会把它当新快照写进
+    // 缓存（store.write(uid, { tasks: {...claim.after} })），于是「领取后
+    // 任务状态」被前一张快照覆盖，界面回退到领取前的样子。此处改为：
+    //   after: null                —— 没有观测就是没有，不编造
+    //   afterDone: null            —— 未知，区别于「已知为 false」
+    // 上层读 derivedEarned / tasks 前都有空值判断，null 是安全的。
     const message = error instanceof PointsError ? error.message : String(error?.message ?? error)
+    const degraded = attempts.map((a) => ({
+      key: a.key,
+      title: a.title,
+      points: a.points,
+      status: a.ok ? "unconfirmed" : "failed",
+      alreadyCompleted: a.alreadyCompleted,
+      beforeDone: a.beforeDone,
+      afterDone: null,
+      error: a.ok ? `回读失败：${message}` : a.error,
+    }))
     return {
       before,
-      after: before,
+      after: null,
       claimed: [],
       confirmed: [],
-      results: attempts.map((a) => ({
-        key: a.key,
-        title: a.title,
-        points: a.points,
-        status: a.ok ? "unconfirmed" : "failed",
-        alreadyCompleted: a.alreadyCompleted,
-        beforeDone: a.beforeDone,
-        afterDone: a.beforeDone,
-        error: a.ok ? `回读失败：${message}` : a.error,
-      })),
+      // ⚠ 审计确认项 ⑤：会话失效 break 掉的 key 原来既不进 results 也不进
+      // skipped，前端看到的项数比实际少，用户会以为「没上报」。这里补齐。
+      skipped: buildSkipped(wantKeys, attempts, "上一项因会话失效中止，本项未上报"),
+      results: degraded,
       earnedDelta: 0,
       expectedPoints: 0,
       pointsConfirmed: false,
+      earnedMatchesTasks: false,
       summary: `回读失败，本批结论不可确认：${message}`,
     }
   }
@@ -165,6 +219,14 @@ export async function claimTasks(opts) {
   let expectedPoints = 0
   for (const a of attempts) {
     if (!a.ok) continue
+    // ⚠ 审计确认项 ④：原来这里没排除 alreadyCompleted。
+    //
+    // 一个「本来就已经完成」的项同样满足 before.done=false → after.done=true
+    // （因为 before.doneMap 是本地快照，可能落后于上游），于是它被算进
+    // transitions / expectedPoints，而 results 那边按 alreadyCompleted 判成
+    // already_done。同一项出现在 claimed 里却不在 confirmed 里，两套判据打架，
+    // 还会把 earnedMatchesTasks 判成 false。这里与 status 判据对齐：先排除。
+    if (a.alreadyCompleted) continue
     const afterDone = after.doneMap[a.key] === true
     if (!a.beforeDone && afterDone) {
       transitions.push(a.key)
@@ -173,8 +235,15 @@ export async function claimTasks(opts) {
   }
 
   // 上游 earned 仅作展示与交叉核对用，不参与判成功。
-  const earnedDelta = after.earned - before.earned
-  const earnedMatchesTasks = earnedDelta === expectedPoints
+  // ⚠ 审计确认项 ⑦（下游一侧）：三个数都要先过有限性检查，NaN 不许渗进结论。
+  const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null)
+  const afterEarned = num(after?.earned)
+  const beforeEarned = num(before?.earned)
+  const earnedDelta =
+    afterEarned !== null && beforeEarned !== null ? afterEarned - beforeEarned : 0
+  // 任一侧读不到就不判「一致」，但也不报警：没有数据不等于数据不对。
+  const earnedMatchesTasks =
+    afterEarned === null || beforeEarned === null ? true : earnedDelta === expectedPoints
 
   /** @type {Array<any>} */
   const results = attempts.map((a) => {
@@ -200,16 +269,25 @@ export async function claimTasks(opts) {
 
   const confirmed = results.filter((r) => r.status === "confirmed").map((r) => r.key)
 
+  // ⚠ 审计确认项 ⑤：会话失效 break 后，剩余 key 进 skipped 而不是消失。
+  const skipped = buildSkipped(wantKeys, attempts, "会话失效，本批中止后此项未上报")
+
   return {
     before,
     after,
     claimed: transitions,
     confirmed,
     results,
+    skipped,
     earnedDelta,
     expectedPoints,
+    // ⚠ 审计确认项 ②：成功路径补 pointsConfirmed，与两条异常路径同契约。
+    // 走到这里说明前后两次回读都成功，本批结论可确认。
+    pointsConfirmed: true,
     earnedMatchesTasks,
-    summary: summarize(results, earnedDelta, expectedPoints, earnedMatchesTasks),
+    summary: skipped.length
+      ? `${summarize(results, earnedDelta, expectedPoints, earnedMatchesTasks)} · 另有 ${skipped.length} 项未上报（会话失效）`
+      : summarize(results, earnedDelta, expectedPoints, earnedMatchesTasks),
   }
 }
 
