@@ -1,6 +1,6 @@
 # loomywork
 
-> **magpie 侧边页插件** · v0.0.8
+> **magpie 侧边页插件** · v0.0.9
 >
 > Loomy 每日首登积分 + 8 项新手任务一键领取。
 > **上游**：[L0NE-6/Loomy-Daily](https://github.com/L0NE-6/Loomy-Daily) —— 协议常量由脚本自动解析同步，不手抄。
